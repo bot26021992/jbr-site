@@ -1,0 +1,13 @@
+<h2>تجربة إنشاء بوت</h2>
+<input id="storeName" placeholder="اسم المتجر"><br><br>
+<textarea id="description" placeholder="وصف المتجر"></textarea><br><br>
+<textarea id="products" placeholder="المنتجات والأسعار"></textarea><br><br>
+<button onclick="send()">إنشاء البوت</button>
+<p id="out"></p>
+<script>
+async function send(){
+  const r = await fetch('/api/create-bot', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({storeName: document.getElementById('storeName').value, description: document.getElementById('description').value, products: document.getElementById('products').value})});
+  const d = await r.json();
+  document.getElementById('out').innerText = JSON.stringify(d).slice(0,500);
+}
+</script>
