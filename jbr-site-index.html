@@ -1875,4 +1875,25 @@ document.addEventListener("DOMContentLoaded",function(){
   setInterval(fix,500);
 })();
 </script>
+<script>
+(function(){
+  function fixConnected(){
+    if(localStorage.getItem('jbr_instagram_connected')!=='1') return;
+    document.querySelectorAll('*').forEach(function(e){
+      if(e.children.length!==0) return;
+      var t=(e.textContent||'').trim();
+      if(t.includes('سيتم تفعيل مساعد JBR')){
+        e.style.display='none';
+      }
+      if(t==='✕'||t==='×'||t==='X'||t==='x'){
+        e.textContent='●';
+        e.style.color='#22c55e';
+        e.style.textShadow='0 0 8px #22c55e,0 0 16px #22c55e';
+        e.style.fontSize='14px';
+      }
+    });
+  }
+  setInterval(fixConnected,500);
+})();
+</script>
 </html>
