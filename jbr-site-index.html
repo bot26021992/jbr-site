@@ -1877,6 +1877,7 @@ document.addEventListener("DOMContentLoaded",function(){
   if(isReturn){
     var pending=localStorage.getItem('jbr_pending_account')||current();
     if(pending){setCurrent(pending);if(handle)localStorage.setItem('jbr_ig_'+pending,handle);}
+    sessionStorage.setItem('jbr_session','1');
     history.replaceState(null,'',location.pathname+'?page=dashboard');
   }
 
@@ -1891,13 +1892,14 @@ document.addEventListener("DOMContentLoaded",function(){
       return;
     }
     if(!t&&b.getBoundingClientRect().top<90){
-      localStorage.removeItem('jbr_current_account');
+      sessionStorage.removeItem('jbr_session');
       setTimeout(apply,300);
     }
     if(t.indexOf('إنشاء حساب')>-1||t.indexOf('تسجيل الدخول')>-1||t==='دخول'){
       var em=emailOnPage();
       if(em){
         setCurrent(em);
+        sessionStorage.setItem('jbr_session','1');
         if(t.indexOf('إنشاء حساب')>-1)localStorage.removeItem('jbr_ig_'+em);
       }
       setTimeout(apply,300);setTimeout(apply,1000);
@@ -1924,6 +1926,14 @@ document.addEventListener("DOMContentLoaded",function(){
     var c=current();
     return !!(c&&localStorage.getItem('jbr_ig_'+c));
   }
+  function isLoggedIn(){
+    if(sessionStorage.getItem('jbr_session')!=='1')return false;
+    var loginBtn=false;
+    document.querySelectorAll('button').forEach(function(b){
+      if((b.textContent||'').trim()==='تسجيل الدخول'&&b.getBoundingClientRect().top<90)loginBtn=true;
+    });
+    return !loginBtn;
+  }
 
   var busy=false;
   function apply(){
@@ -1932,7 +1942,7 @@ document.addEventListener("DOMContentLoaded",function(){
     try{
       var connected=isConnected();
       var h=savedHandle();
-      var loggedIn=!!current();
+      var loggedIn=isLoggedIn();
 
       document.querySelectorAll('button').forEach(function(b){
         var t=(b.textContent||'').trim();
@@ -1955,6 +1965,7 @@ document.addEventListener("DOMContentLoaded",function(){
           e.style.display=connected?'none':'';
         }
         if(t.indexOf('الحالة')>-1&&(t.indexOf('غير مرتبط')>-1||t.indexOf('تم الربط')>-1||t.indexOf('مربوط')>-1)){
+          sessionStorage.setItem('jbr_session','1');
           var key=connected?('yes:'+h):'no';
           if(e.dataset.jbrState!==key){
             e.dataset.jbrState=key;
