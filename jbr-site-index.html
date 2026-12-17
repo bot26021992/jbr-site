@@ -1991,8 +1991,13 @@ document.addEventListener("DOMContentLoaded",function(){
       }
       if(!loggedIn&&oldLogout)oldLogout.remove();
 
-      document.querySelectorAll('p,label').forEach(function(e){
-        if((e.textContent||'').trim()==='اسم المستخدم')e.textContent='البريد الإلكتروني';
+      document.querySelectorAll('p,label,span,div').forEach(function(e){
+        if(e.children.length===0&&(e.textContent||'').trim()==='اسم المستخدم'){
+          e.textContent='البريد الإلكتروني';
+        }
+      });
+
+      document.querySelectorAll('p').forEach(function(e){
         var t=(e.textContent||'').trim();
         if(t.indexOf('سيتم تفعيل مساعد JBR')>-1||t.indexOf('will be activated for your account')>-1){
           e.style.display=connected?'none':'';
