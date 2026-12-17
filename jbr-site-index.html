@@ -1865,6 +1865,14 @@ document.addEventListener("DOMContentLoaded",function(){
 
   function current(){return (localStorage.getItem('jbr_current_account')||'').trim().toLowerCase();}
   function setCurrent(v){if(v)localStorage.setItem('jbr_current_account',String(v).trim().toLowerCase());}
+  function emailOnPage(){
+    var inputs=document.querySelectorAll('input');
+    for(var i=0;i<inputs.length;i++){
+      var v=(inputs[i].value||'').trim();
+      if(v.indexOf('@')>-1&&inputs[i].type!=='password')return v.toLowerCase();
+    }
+    return '';
+  }
 
   if(isReturn){
     var pending=localStorage.getItem('jbr_pending_account')||current();
@@ -1872,26 +1880,42 @@ document.addEventListener("DOMContentLoaded",function(){
     history.replaceState(null,'',location.pathname+'?page=dashboard');
   }
 
-  document.addEventListener('submit',function(e){
-    var inputs=e.target.querySelectorAll('input');
-    for(var i=0;i<inputs.length;i++){
-      var v=(inputs[i].value||'').trim();
-      if(v.indexOf('@')>-1&&inputs[i].type!=='password'){setCurrent(v);break;}
-    }
-    setTimeout(apply,400);
-  },true);
-
   document.addEventListener('click',function(e){
     var b=e.target.closest?e.target.closest('button'):null;
     if(!b)return;
     var t=(b.textContent||'').trim();
+
+    if(b.dataset.jbrDashboard==='1'){
+      e.preventDefault();e.stopPropagation();
+      location.href=location.pathname+'?page=dashboard';
+      return;
+    }
+    if(!t&&b.getBoundingClientRect().top<90){
+      localStorage.removeItem('jbr_current_account');
+      setTimeout(apply,300);
+    }
+    if(t.indexOf('إنشاء حساب')>-1||t.indexOf('تسجيل الدخول')>-1||t==='دخول'){
+      var em=emailOnPage();
+      if(em){
+        setCurrent(em);
+        if(t.indexOf('إنشاء حساب')>-1)localStorage.removeItem('jbr_ig_'+em);
+      }
+      setTimeout(apply,300);setTimeout(apply,1000);
+    }
     if(t.indexOf('ربط انستغرام')>-1||t.indexOf('Connect Instagram')>-1){
-      if(current())localStorage.setItem('jbr_pending_account',current());
+      var em2=emailOnPage()||current();
+      if(em2){setCurrent(em2);localStorage.setItem('jbr_pending_account',em2);}
+    }
+    if(b.id==='jbr-disconnect'){
+      var c=current();
+      if(c)localStorage.removeItem('jbr_ig_'+c);
+      isReturn=false;handle='';
+      apply();
     }
   },true);
 
   function savedHandle(){
-    if(isReturn)return handle;
+    if(isReturn&&handle)return handle;
     var c=current();
     return c?(localStorage.getItem('jbr_ig_'+c)||''):'';
   }
@@ -1908,12 +1932,23 @@ document.addEventListener("DOMContentLoaded",function(){
     try{
       var connected=isConnected();
       var h=savedHandle();
+      var loggedIn=!!current();
+
       document.querySelectorAll('button').forEach(function(b){
         var t=(b.textContent||'').trim();
         if(t==='ربط انستغرام'||t.indexOf('Connect Instagram')===0){
           if(b.parentElement)b.parentElement.style.display=connected?'none':'';
         }
+        if(loggedIn&&(t==='سجّل الآن'||t==='سجل الآن'||t==='Register Now')){
+          b.textContent='لوحة التحكم';
+          b.dataset.jbrDashboard='1';
+        }
+        if(!loggedIn&&b.dataset.jbrDashboard==='1'){
+          b.textContent='سجّل الآن';
+          delete b.dataset.jbrDashboard;
+        }
       });
+
       document.querySelectorAll('p').forEach(function(e){
         var t=(e.textContent||'').trim();
         if(t.indexOf('سيتم تفعيل مساعد JBR')>-1||t.indexOf('will be activated for your account')>-1){
@@ -1924,9 +1959,20 @@ document.addEventListener("DOMContentLoaded",function(){
           if(e.dataset.jbrState!==key){
             e.dataset.jbrState=key;
             e.innerHTML=connected
-              ?'الحالة: <span style="color:#22c55e;text-shadow:0 0 8px #22c55e,0 0 16px #22c55e">●</span> <span style="color:#6ee7b7;font-weight:800">تم الربط</span>'+(h?'<span style="display:block;margin-top:4px;color:#fff;font-weight:800">'+h+'</span>':'')
+              ?'الحالة: <span style="color:#22c55e;text-shadow:0 0 8px #22c55e,0 0 16px #22c55e">●</span> <span style="color:#6ee7b7;font-weight:800">تم الربط</span>'+(h?'<span dir="ltr" style="display:block;margin-top:4px;color:#fff;font-weight:800;text-align:right">'+h+'</span>':'')
               :'الحالة: <span style="color:#fff;font-weight:800">غير مرتبط</span>';
           }
+          var card=e.parentElement&&e.parentElement.parentElement?e.parentElement.parentElement:e.parentElement;
+          var old=document.getElementById('jbr-disconnect');
+          if(connected&&card&&!old){
+            card.style.position='relative';
+            var btn=document.createElement('button');
+            btn.id='jbr-disconnect';
+            btn.textContent='إلغاء الربط';
+            btn.style.cssText='position:absolute;left:16px;top:50%;transform:translateY(-50%);background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px;padding:8px 14px;font-weight:700;font-size:13px;cursor:pointer';
+            card.appendChild(btn);
+          }
+          if(!connected&&old)old.remove();
         }
       });
     }finally{busy=false;}
