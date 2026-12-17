@@ -1863,8 +1863,16 @@ document.addEventListener("DOMContentLoaded",function(){
   if(handle&&handle[0]!=='@')handle='@'+handle;
   localStorage.removeItem('jbr_instagram_connected');
 
-  function current(){return (localStorage.getItem('jbr_current_account')||'').trim().toLowerCase();}
-  function setCurrent(v){if(v)localStorage.setItem('jbr_current_account',String(v).trim().toLowerCase());}
+  function current(){
+    return (sessionStorage.getItem('jbr_session_account')||localStorage.getItem('jbr_current_account')||'').trim().toLowerCase();
+  }
+  function setCurrent(v){
+    if(!v)return;
+    v=String(v).trim().toLowerCase();
+    localStorage.setItem('jbr_current_account',v);
+    sessionStorage.setItem('jbr_session_account',v);
+    sessionStorage.setItem('jbr_session','1');
+  }
   function emailOnPage(){
     var inputs=document.querySelectorAll('input');
     for(var i=0;i<inputs.length;i++){
@@ -1877,7 +1885,6 @@ document.addEventListener("DOMContentLoaded",function(){
   if(isReturn){
     var pending=localStorage.getItem('jbr_pending_account')||current();
     if(pending){setCurrent(pending);if(handle)localStorage.setItem('jbr_ig_'+pending,handle);}
-    sessionStorage.setItem('jbr_session','1');
     history.replaceState(null,'',location.pathname+'?page=dashboard');
   }
 
@@ -1888,24 +1895,27 @@ document.addEventListener("DOMContentLoaded",function(){
 
     if(b.dataset.jbrDashboard==='1'){
       e.preventDefault();e.stopPropagation();
-      location.href=location.pathname+'?page=dashboard';
+      history.pushState({},'',location.pathname+'?page=dashboard');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      window.scrollTo({top:0});
+      setTimeout(apply,300);
       return;
     }
     if(!t&&b.getBoundingClientRect().top<90){
       sessionStorage.removeItem('jbr_session');
+      sessionStorage.removeItem('jbr_session_account');
       setTimeout(apply,300);
     }
     if(t.indexOf('إنشاء حساب')>-1||t.indexOf('تسجيل الدخول')>-1||t==='دخول'){
       var em=emailOnPage();
       if(em){
-        setCurrent(em);
-        sessionStorage.setItem('jbr_session','1');
         if(t.indexOf('إنشاء حساب')>-1)localStorage.removeItem('jbr_ig_'+em);
+        setCurrent(em);
       }
-      setTimeout(apply,300);setTimeout(apply,1000);
+      setTimeout(apply,300);setTimeout(apply,1000);setTimeout(apply,2000);
     }
     if(t.indexOf('ربط انستغرام')>-1||t.indexOf('Connect Instagram')>-1){
-      var em2=emailOnPage()||current();
+      var em2=current()||emailOnPage();
       if(em2){setCurrent(em2);localStorage.setItem('jbr_pending_account',em2);}
     }
     if(b.id==='jbr-disconnect'){
@@ -1927,12 +1937,7 @@ document.addEventListener("DOMContentLoaded",function(){
     return !!(c&&localStorage.getItem('jbr_ig_'+c));
   }
   function isLoggedIn(){
-    if(sessionStorage.getItem('jbr_session')!=='1')return false;
-    var loginBtn=false;
-    document.querySelectorAll('button').forEach(function(b){
-      if((b.textContent||'').trim()==='تسجيل الدخول'&&b.getBoundingClientRect().top<90)loginBtn=true;
-    });
-    return !loginBtn;
+    return sessionStorage.getItem('jbr_session')==='1'&&!!current();
   }
 
   var busy=false;
@@ -1948,6 +1953,9 @@ document.addEventListener("DOMContentLoaded",function(){
         var t=(b.textContent||'').trim();
         if(t==='ربط انستغرام'||t.indexOf('Connect Instagram')===0){
           if(b.parentElement)b.parentElement.style.display=connected?'none':'';
+        }
+        if(loggedIn&&t==='تسجيل الدخول'&&b.getBoundingClientRect().top<90){
+          b.style.display='none';
         }
         if(loggedIn&&(t==='سجّل الآن'||t==='سجل الآن'||t==='Register Now')){
           b.textContent='لوحة التحكم';
@@ -1965,7 +1973,6 @@ document.addEventListener("DOMContentLoaded",function(){
           e.style.display=connected?'none':'';
         }
         if(t.indexOf('الحالة')>-1&&(t.indexOf('غير مرتبط')>-1||t.indexOf('تم الربط')>-1||t.indexOf('مربوط')>-1)){
-          sessionStorage.setItem('jbr_session','1');
           var key=connected?('yes:'+h):'no';
           if(e.dataset.jbrState!==key){
             e.dataset.jbrState=key;
