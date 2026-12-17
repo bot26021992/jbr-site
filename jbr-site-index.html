@@ -1855,4 +1855,24 @@ document.addEventListener("DOMContentLoaded",function(){
 })();
 </script>
 <style>.jbr-final-logo{overflow:visible !important;background:transparent !important;border:none !important;box-shadow:none !important}.jbr-final-flag{position:absolute !important;inset:0 !important;border-radius:50% !important;overflow:hidden !important;display:block !important}</style><script>(function(){function fix(){var all=[].slice.call(document.querySelectorAll("body *"));var best=null,bl=1e9;all.forEach(function(el){if(el.children.length>4)return;var t=(el.textContent||"").trim();if(t.indexOf("شركة قطرية")!==-1&&t.indexOf("بإدارة قطرية")!==-1&&t.length<60&&t.length<bl){best=el;bl=t.length;}});if(!best)return;var badge=best;var p=best.parentElement;if(p&&(p.textContent||"").trim().length<80&&p.tagName==="DIV"){badge=p;}badge.style.overflow="visible";var kids=[].slice.call(badge.childNodes);kids.forEach(function(ch){if(ch.nodeType===3){ch.nodeValue=(ch.nodeValue||"").replace(/🇶🇦/g,"");return;}if(ch.classList&&ch.classList.contains("jbr-v12-logo"))return;var txt=(ch.textContent||"");if(txt.indexOf("شركة قطرية")!==-1)return;ch.remove();});var logo=badge.querySelector(".jbr-v12-logo");if(!logo)return;logo.classList.add("jbr-final-logo");if(!logo.querySelector(".jbr-final-flag")){var old=logo.querySelector(".jbr-v12-logo-i");if(old)old.remove();var w=document.createElement("span");w.className="jbr-final-flag";w.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;display:block"><rect width="100" height="100" fill="#8A1538"/><polygon points="0,0 38,0 18,5.56 38,11.11 18,16.67 38,22.22 18,27.78 38,33.33 18,38.89 38,44.44 18,50.00 38,55.56 18,61.11 38,66.67 18,72.22 38,77.78 18,83.33 38,88.89 18,94.44 38,100.00 0,100" fill="#FFFFFF"/></svg>';logo.appendChild(w);}var ring=logo.querySelector(".jbr-v12-ring");if(!ring){ring=document.createElement("span");ring.className="jbr-v12-ring";var d=document.createElement("span");d.className="jbr-v12-dot";ring.appendChild(d);logo.appendChild(ring);}}document.addEventListener("DOMContentLoaded",fix);setTimeout(fix,500);setTimeout(fix,1200);setTimeout(fix,2500);})();</script><script>(function(){function findBadge(){var els=[].slice.call(document.querySelectorAll("body *"));var best=null,bl=1e9;els.forEach(function(el){if(el.children.length>4)return;var t=(el.textContent||"").trim();if(t.indexOf("شركة قطرية")!==-1&&t.indexOf("بإدارة قطرية")!==-1&&t.length<60&&t.length<bl){best=el;bl=t.length;}});if(best&&best.parentElement&&(best.parentElement.textContent||"").trim().length<80&&best.parentElement.tagName==="DIV")best=best.parentElement;return best;}function tick(){var badge=findBadge();if(!badge)return;var txt=document.body?document.body.innerText||"":"";var isDash=txt.indexOf("لوحة التحكم")!==-1&&txt.indexOf("معلومات المتجر")!==-1;if(isDash){badge.style.display="none";}else{badge.style.display="";}}document.addEventListener("DOMContentLoaded",function(){setInterval(tick,500);});setInterval(tick,500);})();</script></body>
+<script>
+(function(){
+  var p=new URLSearchParams(location.search);
+  if(p.get('connected')==='1'){
+    localStorage.setItem('jbr_instagram_connected','1');
+  }
+  function fix(){
+    if(localStorage.getItem('jbr_instagram_connected')!=='1') return;
+    document.querySelectorAll('*').forEach(function(e){
+      if(e.children.length===0 && e.textContent.includes('غير مرتبط')){
+        e.textContent=e.textContent.replace('غير مرتبط','تم الربط');
+      }
+      if(e.children.length===0 && e.textContent.includes('Not connected')){
+        e.textContent=e.textContent.replace('Not connected','Connected');
+      }
+    });
+  }
+  setInterval(fix,500);
+})();
+</script>
 </html>
