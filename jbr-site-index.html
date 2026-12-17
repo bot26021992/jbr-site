@@ -1913,7 +1913,7 @@ document.addEventListener("DOMContentLoaded",function(){
       setTimeout(apply,300);
       return;
     }
-    if(t.indexOf('إنشاء حساب')>-1||t.indexOf('تسجيل الدخول')>-1||t==='دخول'){
+    if(t.indexOf('إنشاء حساب')>-1||t.indexOf('تسجيل الدخول')>-1||t.indexOf('دخول لوحة التحكم')>-1||t==='دخول'){
       var em=emailOnPage();
       if(em){
         if(t.indexOf('إنشاء حساب')>-1)localStorage.removeItem('jbr_ig_'+em);
@@ -1991,7 +1991,8 @@ document.addEventListener("DOMContentLoaded",function(){
       }
       if(!loggedIn&&oldLogout)oldLogout.remove();
 
-      document.querySelectorAll('p').forEach(function(e){
+      document.querySelectorAll('p,label').forEach(function(e){
+        if((e.textContent||'').trim()==='اسم المستخدم')e.textContent='البريد الإلكتروني';
         var t=(e.textContent||'').trim();
         if(t.indexOf('سيتم تفعيل مساعد JBR')>-1||t.indexOf('will be activated for your account')>-1){
           e.style.display=connected?'none':'';
