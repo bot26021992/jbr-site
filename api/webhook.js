@@ -1,0 +1,424 @@
+const VERIFY="jbr-verify-2026";
+async function loadBot(igId,blobToken){
+ try{const u=process.env.SUPABASE_URL,k=process.env.SUPABASE_SECRET_KEY;
+  if(u&&k){const H={apikey:k,authorization:"Bearer "+k};
+   const r=await fetch(u+"/rest/v1/jbr_bots?select=data",{headers:H});const rows=await r.json().catch(()=>[]);
+   const all=(rows||[]).map(x=>x.data).filter(Boolean);
+   if(all.length){const exact=all.find(x=>String(x.igId)===String(igId))||{};
+    const merged={};for(const x of all)Object.assign(merged,x);
+    merged.blockedWords=[...new Set(all.flatMap(x=>x.blockedWords||[]))];
+    merged.commentSettings={};for(const x of all)for(const k in (x.commentSettings||{}))merged.commentSettings[k]=merged.commentSettings[k]||x.commentSettings[k];
+    const tok=all.find(x=>x.token);if(tok){merged.token=tok.token;merged.igId=tok.igId}
+    if(merged.token)return merged;}}}catch(e){}
+ const list=await fetch("https://blob.vercel-storage.com?prefix=bots/",{headers:{authorization:"Bearer "+blobToken,"x-api-version":"7"}});
+ const lj=await list.json().catch(()=>({}));
+ const blobs=(lj.blobs||[]).filter(x=>x.pathname.endsWith(".json"));
+ if(!blobs.length)return null;
+ const all=[];
+ for(const b of blobs){try{all.push(await (await fetch(b.url)).json())}catch(e){}}
+ const exact=all.find(x=>String(x.igId)===String(igId));
+ const withProducts=all.find(x=>x.token&&(x.products||[]).some(p=>p.name));
+ if(exact&&(exact.products||[]).some(p=>p.name))return exact;
+ if(exact&&withProducts)return {...withProducts,...exact,products:withProducts.products,storeName:exact.storeName||withProducts.storeName,blockedWords:exact.blockedWords||withProducts.blockedWords,faq:exact.faq||withProducts.faq,welcome:exact.welcome||withProducts.welcome,autoReply:exact.autoReply||withProducts.autoReply,botAnswers:exact.botAnswers||withProducts.botAnswers,commentSettings:exact.commentSettings||withProducts.commentSettings};
+ return exact||withProducts||all.find(x=>x.token)||null;
+}
+async function send(bot,to,message){
+ await fetch("https://graph.facebook.com/v21.0/"+bot.igId+"/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({recipient:{id:to},message,access_token:bot.token})});
+}
+async function loadMemory(bot,sender,blobToken){
+ try{
+  const name="memory/"+bot.igId+"-"+sender+".json";
+  const list=await fetch("https://blob.vercel-storage.com?prefix="+name+"&v="+Date.now(),{cache:"no-store",headers:{authorization:"Bearer "+blobToken,"x-api-version":"7","cache-control":"no-cache"}});
+  const lj=await list.json().catch(()=>({}));
+  const b=(lj.blobs||[]).find(x=>x.pathname===name);
+  if(b)return await (await fetch(b.url+(b.url.includes("?")?"&":"?")+"v="+Date.now(),{cache:"no-store"})).json();
+ }catch(e){}
+ return {};
+}
+async function saveMemory(bot,sender,data,blobToken){
+ try{
+  await fetch("https://blob.vercel-storage.com/memory/"+bot.igId+"-"+sender+".json",{method:"PUT",headers:{authorization:"Bearer "+blobToken,"x-api-version":"7","x-content-type":"application/json","x-add-random-suffix":"0","x-allow-overwrite":"1","x-cache-control-max-age":"0"},body:JSON.stringify(data)});
+ }catch(e){}
+}
+
+async function askGemini(bot,products,faq,memory,text,media){
+ const key=process.env.GEMINI_API_KEY;
+ if(!key)return null;
+ const store={storeName:bot.storeName||"",products:products.map(p=>({name:p.name,price:p.price||"",colors:p.colors||"",sizes:p.sizes||""})),faq,welcome:bot.welcome||"",autoReply:bot.autoReply||"",botAnswers:bot.botAnswers||""};
+ const sys=`أنت مساعد مبيعات لمتجر في قطر على إنستغرام. أجب فقط من معلومات المتجر المعطاة، ولا تخترع أي منتج أو سعر أو لون أو معلومة غير موجودة. إذا لم توجد المعلومة قل إنها غير متوفرة حالياً واعرض ما هو موجود.
+اللغة: رد بنفس لغة العميل ولهجته: إذا كتب باللهجة القطرية (شو، وش، شنو، تبي، عنكم، بجم) رد بالقطري، وإذا كتب بالفصحى رد بالفصحى، وإذا كتب بالإنجليزية رد بالإنجليزية.
+إذا أرسل العميل صورة حلل ما يظهر فيها وقارنه بمنتجات المتجر وبطلبه، وإذا أرسل رسالة صوتية اسمعها وافهم كلامه ورد عليه كأنه كتبه. كن ذكياً ومنطقياً دائماً، لكن لا تقرر استرجاع المال ولا التبديل ولا تعد بهما؛ افهم المشكلة واشرح ما تستطيع من معلومات المتجر فقط. الإيموجي افهم معناه من السياق.
+افهم المعنى والسياق: الجواب بكلمة واحدة، التصحيح، الشكوى، والسؤال وسط الطلب. إذا سأل العميل سؤالاً وسط الطلب أجب عن سؤاله أولاً ولا تغلق المحادثة ولا تنس الطلب. إذا اشتكى أو كرر سؤاله اعتذر وأجب عن سؤاله الذي لم يُجب. لا تكرر نفس الجملة، ولا ترجع للترحيب وسط المحادثة، الترحيب في أول رسالة فقط.
+الطلب: أكد المنتج واللون أو المقاس إن وجد، ثم اسأل عن الدفع: عند الاستلام أم تحويل بنكي، ثم العنوان، ثم رقم الهاتف، ثم اسأل هل يريد شيئاً آخر أم هذا فقط. لا تقل تم حفظ الطلب إلا بعد اكتمال كل شيء وتأكيد العميل أنه لا يريد شيئاً آخر. لا تطلب معلومة أعطاها العميل من قبل.
+معلومات المتجر: ${JSON.stringify(store)}
+حالة المحادثة الحالية: ${JSON.stringify({product:memory.product||"",stage:memory.stage||"",order:memory.order||{}})}
+آخر المحادثة: ${JSON.stringify(memory.history||[])}
+أعد JSON فقط بهذا الشكل: {"reply":"ردك على العميل","product":"اسم المنتج الحالي أو فارغ","color":"اللون المختار أو فارغ","size":"المقاس أو فارغ","payment":"الدفع عند الاستلام أو تحويل بنكي أو فارغ","address":"العنوان أو فارغ","phone":"رقم الهاتف أو فارغ","stage":"payment أو address أو phone أو more أو فارغ","showProducts":["أسماء المنتجات التي يجب إرسال صورها الآن"],"orderComplete":false,"heard":"","notes":"","name":""}
+املأ الحقول بما تعرفه من المحادثة كلها لا من الرسالة الأخيرة فقط. orderComplete=true فقط إذا اكتمل المنتج والدفع والعنوان والهاتف وأكد العميل أنه لا يريد شيئاً آخر. showProducts املأها عندما تعرض منتجات أو يسأل عن المتوفر أو عن منتج له صورة. heard: إذا أرسل العميل صوتاً اكتب كلامه حرفياً، وإذا أرسل صورة صف ما فيها باختصار، وإلا اتركه فارغاً. notes: أي معلومة مهمة قالها العميل في المحادثة كلها يحتاجها البائع، مثل وقت التوصيل أو مكان خاص أو هدية أو ملاحظة عن المنتج، وإلا فارغ. name: اسم العميل إن ذكره.`;
+ let attempt=0;for(const model of ["gemini-3.5-flash-lite","gemini-flash-lite-latest"]){attempt++;
+  try{
+   const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),attempt===1?7000:5000);
+   const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},signal:ctl.signal,body:JSON.stringify({contents:[{parts:[{text:sys+"\nرسالة العميل: "+text},...(media||[])]}],generationConfig:{temperature:0.3,maxOutputTokens:1024}})});
+   clearTimeout(timer);
+   if(!r.ok)continue;
+   const j=await r.json();
+   const out=(((j.candidates||[])[0]||{}).content||{}).parts?.map(p=>p.text||"").join("")||"";
+   const m=out.match(/\{[\s\S]*\}/);
+   if(!m)continue;
+   const parsed=JSON.parse(m[0]);
+   if(parsed&&parsed.reply)return parsed;
+  }catch(e){}
+ }
+ return null;
+}
+export default async function handler(req,res){
+ if(req.method==="GET"&&req.query.gemini==="test"){
+   const key=process.env.GEMINI_API_KEY;
+   if(!key)return res.status(200).json({key:false});
+   try{
+     const r=await fetch("https://generativelanguage.googleapis.com/v1beta/models",{headers:{"x-goog-api-key":key}});
+     const j=await r.json().catch(()=>({}));
+     const g=await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key},body:JSON.stringify({contents:[{parts:[{text:"قل: مرحبا"}]}]})});
+     const gj=await g.json().catch(()=>({}));
+     const gout=(((gj.candidates||[])[0]||{}).content||{}).parts?.map(p=>p.text||"").join("")||"";
+     return res.status(200).json({key:true,status:r.status,genStatus:g.status,genReply:gout.slice(0,60),genError:(gj.error||{}).message||"",error:(j.error||{}).message||""});
+   }catch(e){return res.status(200).json({key:true,error:String(e)})}
+ }
+ if(req.method==="GET"&&req.query.comments==="debug"){
+   const bot=await loadBot("",process.env.BLOB_READ_WRITE_TOKEN);
+   return res.status(200).json({hasBot:!!bot,hasToken:!!(bot&&bot.token),blockedWords:(bot&&bot.blockedWords)||[],commentSettings:(bot&&bot.commentSettings)||{},lastComment:await (async()=>{try{const u=process.env.SUPABASE_URL,k=process.env.SUPABASE_SECRET_KEY;const r=await fetch(u+"/rest/v1/jbr_bots?select=data&ig_id=eq.__debug",{headers:{apikey:k,authorization:"Bearer "+k}});const j=await r.json().catch(()=>[]);return (j[0]&&j[0].data)||null}catch(e){return null}})()});
+ }
+ if(req.method==="GET"){
+   if(req.query["hub.mode"]==="subscribe"&&req.query["hub.verify_token"]===VERIFY)return res.status(200).send(req.query["hub.challenge"]);
+   return res.status(403).send("forbidden");
+ }
+ if(req.method!=="POST")return res.status(405).json({error:"method"});
+ const blobToken=process.env.BLOB_READ_WRITE_TOKEN;
+ try{
+  for(const entry of (req.body&&req.body.entry)||[]){
+   const bot=await loadBot(entry.id,blobToken);
+   if(!bot||!bot.token)continue;
+   for(const ev of entry.messaging||[]){
+     if(!ev.message||ev.message.is_echo||!ev.sender)continue;
+     let text=String(ev.message.text||"").trim();
+     const atts=(ev.message.attachments||[]).filter(a=>a&&a.payload&&a.payload.url&&(a.type==="image"||a.type==="audio"));
+     if(!text&&!atts.length)continue; // phone-card/empty events: never answer them
+     const media=[];
+     for(const a of atts.slice(0,2)){
+       try{
+         const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),5000);
+         const r=await fetch(a.payload.url,{signal:ctl.signal});clearTimeout(t);
+         if(!r.ok)continue;
+         const buf=Buffer.from(await r.arrayBuffer());
+         if(buf.length>4*1024*1024)continue;
+         let mime=(r.headers.get("content-type")||"").split(";")[0].trim();
+         if(!mime||mime==="application/octet-stream")mime=a.type==="audio"?"audio/mp4":"image/jpeg";
+         media.push({inlineData:{mimeType:mime,data:buf.toString("base64")}});
+       }catch(e){}
+     }
+     if(!text)text=atts.some(a=>a.type==="audio")?"[أرسل العميل رسالة صوتية، اسمعها ورد على ما قاله]":"[أرسل العميل صورة بدون نص، حللها ورد بذكاء واسأله عما يريد إن لم يتضح قصده]";
+     const products=(bot.products||[]).filter(p=>p.name);
+     const faq=bot.faq||{};
+     const memory=await loadMemory(bot,ev.sender.id,blobToken);
+     if(ev.message.mid&&memory.lastMid===ev.message.mid)continue;
+     if(ev.message.mid)memory.lastMid=ev.message.mid;
+     // Google brain first; any failure falls through to our rules below
+     const ai=await askGemini(bot,products,faq,memory,text,media);
+     if(ai){
+       const order={...(memory.order||{})};
+       if(ai.product)order.product=ai.product;
+       if(ai.color)order.color=ai.color;
+       if(ai.size)order.size=ai.size;
+       if(ai.payment)order.payment=ai.payment;
+       if(ai.address)order.address=ai.address;
+       if(ai.phone)order.phone=ai.phone;
+       if(ai.notes)order.notes=ai.notes;
+       if(ai.name)order.name=ai.name;
+       const _p=products.find(x=>x.name===order.product);if(_p&&_p.price)order.price=_p.price;
+       const custText=ai.heard?((media.length&&atts.some(a=>a.type==="audio")?"[رسالة صوتية] ":"[صورة] ")+ai.heard+(text&&!text.startsWith("[")?" — "+text:"")):text;
+       const history=[...(memory.history||[]),{role:"customer",text:custText},{role:"bot",text:ai.reply}].slice(-12);
+       {const _d=String(order.phone||"").replace(/\D/g,"");const _qa=_d.startsWith("974")&&_d.length===11?_d.slice(3):_d;if(/^[3567]\d{7}$/.test(_qa))order.phone="+974"+_qa;else{order.phone="";if(ai.orderComplete){ai.orderComplete=false;ai.reply=(ai.reply||"")+"\nممكن رقم هاتفك الصحيح للتوصيل؟"}}}
+       if(ai.orderComplete&&order.product&&order.payment&&order.address&&order.phone){
+         try{await fetch("https://blob.vercel-storage.com/orders/"+bot.igId+"-"+ev.sender.id+"-"+encodeURIComponent(order.product||"order")+".json",{method:"PUT",headers:{authorization:"Bearer "+blobToken,"x-api-version":"7","x-content-type":"application/json","x-add-random-suffix":"0","x-allow-overwrite":"1"},body:JSON.stringify({...order,customer:ev.sender.id,igId:bot.igId,storeName:bot.storeName||"",conversation:history,at:new Date().toISOString()})})}catch(e){}
+         await saveMemory(bot,ev.sender.id,{product:order.product,topic:"",history,lastMid:memory.lastMid},blobToken);
+       }else{
+         await saveMemory(bot,ev.sender.id,{...memory,product:ai.product||memory.product,stage:ai.stage||memory.stage||"",order,history},blobToken);
+       }
+       await send(bot,ev.sender.id,{text:ai.reply});
+       for(const name of (ai.showProducts||[]).slice(0,5)){const p=products.find(x=>x.name===name);if(p&&p.photo&&String(p.photo).startsWith("http"))await send(bot,ev.sender.id,{attachment:{type:"image",payload:{url:p.photo}}});}
+       continue;
+     }
+     if(media.length&&text.startsWith("[")){
+       await send(bot,ev.sender.id,{text:atts.some(a=>a.type==="audio")?"وصلتني رسالتك الصوتية، بس ما قدرت أسمعها بوضوح. اكتب لي شنو تبي وأنا أجاوبك.":"وصلتني الصورة، بس ما قدرت أشوفها بوضوح. اكتب لي شنو تبي بخصوصها وأنا أجاوبك."});
+       continue;
+     }
+     const hit=products.find(p=>text.includes(p.name))||products.find(p=>{const w=p.name.split(/\s+/).filter(x=>x.length>1);return w.length>1&&text.includes(w.slice(1).join(" "))})||products.find(p=>/هاتف|جوال|تلفون/.test(text)&&/هاتف|جوال/.test(p.name));
+     const shortPrice=/^(كم|بكم|بجم|شكثر|السعر|الثمن)\s*[؟?]?$/.test(text);
+     if(shortPrice&&memory.product){
+       const p=products.find(x=>x.name===memory.product);
+       if(p&&products.length===1){await send(bot,ev.sender.id,{text:p.name+(p.price?" — "+p.price+" ر.ق":"")});continue}
+     }
+     if(shortPrice&&memory.topic==="offers"&&faq.offers){await send(bot,ev.sender.id,{text:faq.offers});continue}
+     if(shortPrice&&products.length){await send(bot,ev.sender.id,{text:products.map(p=>p.name+(p.price?" — "+p.price+" ر.ق":"")).join("\n")});continue}
+     const qatari=/عنكم|وش|بجم|شكثر|شنو|شو|إيه|ايه|وين|توصلون|(^|\s)(ابي|أبي|ابغي|أبغي)(?![\u0600-\u06FF])/.test(text);
+     const COLORS=["أسود","اسود","أبيض","ابيض","رمادي","أحمر","احمر","أزرق","ازرق","أخضر","اخضر","أصفر","اصفر","وردي","بني","بيج","ذهبي","فضي","بنفسجي","برتقالي","كحلي","عنابي","زيتي","سماوي"];
+     const colorHit=COLORS.find(c=>text.includes(c));
+     const norm=s=>String(s||"").replace(/[أإآ]/g,"ا");
+     // content guards: answer type wins even if saved stage is one step behind
+     const looksPhone=/^\+?[\d\s-]{7,}$/.test(text);
+     const looksAddress=/شارع|مدينة|منطقة|حي |قرب|بجانب|طريق|فريج|بناية|فيلا|شقة/.test(text);
+     if(memory.stage==="payment"&&looksAddress){
+       await saveMemory(bot,ev.sender.id,{...memory,stage:"phone",order:{...(memory.order||{}),address:text}},blobToken);
+       await send(bot,ev.sender.id,{text:qatari?"وش رقم جوالك عشان يتواصل معك البائع؟":"ما هو رقم هاتفك ليتواصل معك البائع؟"});
+       continue;
+     }
+     if((memory.stage==="address"||memory.stage==="payment")&&looksPhone){
+       const order={...(memory.order||{}),phone:text};
+       await saveMemory(bot,ev.sender.id,{...memory,stage:"more",order},blobToken);
+       await send(bot,ev.sender.id,{text:qatari?("تبي "+(order.product||"المنتج")+" بس، ولا تبي شي ثاني؟"):("هل تريد "+(order.product||"المنتج")+" فقط، أم تريد منتجاً آخر؟")});
+       continue;
+     }
+     // question/complaint/buy intent ALWAYS wins over order stage, never closes order
+     if(/^(لا|لأ)[.!؟\s]*$/.test(text)||/قلتلك لا|قلت لك لا|ما ابي|ما أبي|مو ابي/.test(text)){
+       await saveMemory(bot,ev.sender.id,{history:memory.history||[]},blobToken);
+       await send(bot,ev.sender.id,{text:qatari?"آسف، فهمتك. وش تبي بالضبط؟":"آسف، فهمتك. ماذا تريد بالضبط؟"});
+       continue;
+     }
+     const asksAvail=/شي تاني|شي ثاني|ما في شي|مافي شي|في شي غير|شي غيره|شي غير|شي ثاني غير/.test(text)||/(شو|شنو|وش|ما هي|ماهي|ايش|إيش)/.test(text)&&/(متوفر|فيه|عندكم|عنكم|المنتج|المنتوج|ثاني|آخر|اخر)/.test(text)||/^(شو|شنو|وش)\s*(فيه|متوفر|عندكم|عنكم)\s*[؟?]?$/.test(text)||/المنتجات المتوفر|المنتوجات المتوفر|شو المتوفر|وش المتوفر/.test(text);
+     const angry=/😡|😠|🤬|👎/.test(text)||/قلت لك|قلت ليك|ما جاوبت|ماجاوبت|ليش ما ترد/.test(text);
+     if(asksAvail||angry){
+       if(products.length){
+         await send(bot,ev.sender.id,{text:(angry?(qatari?"آسف، حقك علي. ":"آسف، حقك عليّ. "):"")+(qatari?"المتوفر عندنا:\n":"المنتجات المتوفرة:\n")+products.map(p=>p.name+(p.price?" — "+p.price+" ر.ق":"")).join("\n")});
+         for(const p of products.slice(0,5))if(p.photo&&String(p.photo).startsWith("http"))await send(bot,ev.sender.id,{attachment:{type:"image",payload:{url:p.photo}}});
+       }else await send(bot,ev.sender.id,{text:qatari?"آسف، وش تبي بالضبط؟":"آسف، ماذا تريد بالضبط؟"});
+       continue; // memory untouched: order/stage preserved
+     }
+     if(/(اريد|أريد|ابي|أبي|ابغي|أبغي|بدي|عايز)\s*(شراء|اشتري|أشتري|اطلب|أطلب|اخذ|آخذ)/.test(text)&&!/؟|\?/.test(text)){
+       const target=hit||(products.length===1?products[0]:null);
+       if(target){
+         await saveMemory(bot,ev.sender.id,{...memory,product:target.name,topic:"order"},blobToken);
+         await send(bot,ev.sender.id,{text:(qatari?"تمام، ":"تمام، ")+target.name+(target.price?" — "+target.price+" ر.ق":"")+". "+(target.colors?(qatari?"وش اللون اللي تبي؟ المتوفر: "+target.colors:"ما اللون الذي تريد؟ المتوفر: "+target.colors):(qatari?"تبي تطلبه؟":"هل تريد طلبه؟"))});
+       }else{
+         await send(bot,ev.sender.id,{text:(qatari?"وش تبي تشتري؟ المتوفر:\n":"ماذا تريد أن تشتري؟ المتوفر:\n")+products.map(p=>p.name+(p.price?" — "+p.price+" ر.ق":"")).join("\n")});
+       }
+       continue;
+     }
+     // order flow stages
+     if(memory.stage==="payment"){
+       const pay=/إ?ستلام|كاش/.test(text)?"الدفع عند الاستلام":/تحويل/.test(text)?"تحويل بنكي":/بطاقة|بطاقه/.test(text)?"بطاقة بنكية":/سداد/.test(text)?"منصة سداد":text;
+       await saveMemory(bot,ev.sender.id,{...memory,stage:"address",order:{...(memory.order||{}),payment:pay}},blobToken);
+       await send(bot,ev.sender.id,{text:qatari?"تمام. وش عنوانك عشان يوصل لك الطلب؟":"تمام. ما هو عنوانك ليصلك الطلب؟"});
+       continue;
+     }
+     if(memory.stage==="address"){
+       await saveMemory(bot,ev.sender.id,{...memory,stage:"phone",order:{...(memory.order||{}),address:text}},blobToken);
+       await send(bot,ev.sender.id,{text:qatari?"وش رقم جوالك عشان يتواصل معك البائع؟":"ما هو رقم هاتفك ليتواصل معك البائع؟"});
+       continue;
+     }
+     if(memory.stage==="phone"){
+       const order={...(memory.order||{}),phone:text};
+       await saveMemory(bot,ev.sender.id,{...memory,stage:"more",order},blobToken);
+       await send(bot,ev.sender.id,{text:qatari?("تبي "+(order.product||"المنتج")+" بس، ولا تبي شي ثاني؟"):("هل تريد "+(order.product||"المنتج")+" فقط، أم تريد منتجاً آخر؟")});
+       continue;
+     }
+     if(memory.stage==="more"){
+       if(/شنو كاين|شو كاين|وش عندكم|شنو عندكم|شو عندكم|عنكم|عندكم|منتجات|منتوجات/.test(text)){
+         await saveMemory(bot,ev.sender.id,{...memory,stage:"",topic:"products"},blobToken);
+         await send(bot,ev.sender.id,{text:products.map(p=>p.name+(p.price?" — "+p.price+" ر.ق":"")).join("\n")});
+         for(const p of products.slice(0,5))if(p.photo&&String(p.photo).startsWith("http"))await send(bot,ev.sender.id,{attachment:{type:"image",payload:{url:p.photo}}});
+         continue;
+       }
+       if(/^(نعم|ايه|إيه|ابي|أبي|ابغي|أبغي|اي|آه)/.test(text)){
+         await saveMemory(bot,ev.sender.id,{...memory,stage:""},blobToken);
+         await send(bot,ev.sender.id,{text:qatari?"وش تبي؟":"ماذا تريد؟"});
+         continue;
+       }
+       if(!/^(لا|لأ|بس|فقط|خلاص|اوكي|أوكي|تمام|ماشي|زين|شكرا|شكراً|هذا بس|هادا بس|كذا بس)[.!؟\s]*$/.test(text)&&!/بس$|فقط$/.test(text.trim())){
+         await send(bot,ev.sender.id,{text:qatari?"تبي تضيف شي ثاني لطلبك، ولا أكمله لك مثل ما هو؟":"هل تريد إضافة شيء آخر إلى طلبك، أم أكمله لك كما هو؟"});
+         continue;
+       }
+       const o=memory.order||{};
+       try{await fetch("https://blob.vercel-storage.com/orders/"+bot.igId+"-"+ev.sender.id+"-"+encodeURIComponent(o.product||"order")+".json",{method:"PUT",headers:{authorization:"Bearer "+blobToken,"x-api-version":"7","x-content-type":"application/json","x-add-random-suffix":"0","x-allow-overwrite":"1"},body:JSON.stringify({...o,customer:ev.sender.id,at:new Date().toISOString()})})}catch(e){}
+       await saveMemory(bot,ev.sender.id,{product:o.product||memory.product,topic:""},blobToken);
+       await send(bot,ev.sender.id,{text:qatari?("تمام، طلبك محفوظ: "+(o.product||"")+(o.color?" باللون "+o.color:"")+". بيتواصل معك البائع قريب إن شاء الله. شكراً لك."):("تمام، تم حفظ طلبك: "+(o.product||"")+(o.color?" باللون "+o.color:"")+". سيتواصل معك البائع قريباً إن شاء الله. شكراً لك.")});
+       continue;
+     }
+     // correction: ما ابي الأبيض -> change order, offer alternatives
+     const negColor=/ما\s*(ابي|أبي|ابغي|أبغي|أريد|اريد)|لا\s*(أريد|اريد|ابي|أبي)|مو\s*(ابي|أبي)/.test(text);
+     if(negColor){
+       const c=COLORS.find(x=>text.includes(x));
+       const target=hit||products.find(x=>x.name===memory.product)||(products.length===1?products[0]:null);
+       if(c&&target){
+         const order={...(memory.order||{}),product:target.name};delete order.color;
+         await saveMemory(bot,ev.sender.id,{product:target.name,topic:"colors",order},blobToken);
+         await send(bot,ev.sender.id,{text:(qatari?"آسف. ":"آسف. ")+"الألوان المتوفرة في "+target.name+": "+(target.colors||"—")+". "+(qatari?"أي لون تبي بدل ":"أي لون تريد بدل ")+c+"؟"});
+         continue;
+       }
+     }
+     // payment choice statement: سأدفع عند الإستلام -> save and continue, never repeat list
+     if(!/؟|\?|ولا كيف|أم|او كيف/.test(text)&&(/إ?ستلام|تحويل|سداد|بطاقة|كاش/.test(text))&&((/(سأدفع|سادفع|بدفع|أدفع|ادفع|اخترت|اختيار|تمام|جيد|اوكي|أوكي)/.test(text))||text.split(/\s+/).length<=4)){
+       const pay=/إ?ستلام|كاش/.test(text)?"الدفع عند الاستلام":/تحويل/.test(text)?"تحويل بنكي":/سداد/.test(text)?"منصة سداد":"بطاقة بنكية";
+       const order={...(memory.order||{}),product:(memory.order||{}).product||memory.product||"",payment:pay};
+       await saveMemory(bot,ev.sender.id,{...memory,product:order.product||memory.product,topic:"order",stage:"address",order},blobToken);
+       await send(bot,ev.sender.id,{text:(qatari?"ممتاز، ":"ممتاز، ")+pay+". "+(qatari?"وش عنوانك عشان يوصل لك الطلب؟":"ما هو عنوانك ليصلك الطلب؟")});
+       continue;
+     }
+     // topic statement: أتكلم عن التوصيل -> full delivery info, not just نعم
+     if(/أتكلم عن|اتكلم عن|أقصد|اقصد|أعني|اعني/.test(text)&&/توصيل|توصلون/.test(text)){
+       let d=faq.delivery||"";
+       if(!d||/^(نعم|ايه|إيه|يوجد|متوفر)\.?$/.test(d.trim()))d=qatari?"إيه، يوجد توصيل.":"نعم، يوجد توصيل.";
+       await saveMemory(bot,ev.sender.id,{...memory,topic:"delivery"},blobToken);
+       await send(bot,ev.sender.id,{text:d+(((memory.order||{}).product)?(qatari?" تبي أكمل لك الطلب؟ وش عنوانك؟":" هل تريد أن أكمل لك الطلب؟ ما هو عنوانك؟"):"")});
+       continue;
+     }
+     // restated order / home delivery request: ابي هاتف اوبو رمادي وابي يوصلني للمنزل
+     if(/يوصلني|توصيل للمنزل|يوصل للمنزل|للدار|للبيت/.test(text)&&!/؟|\?/.test(text)){
+       const c=COLORS.find(x=>text.includes(x));
+       const target=hit||products.find(x=>x.name===memory.product)||products.find(x=>/اوبو|oppo/i.test(text)&&/oppo/i.test(x.name))||(products.length===1?products[0]:null);
+       const order={...(memory.order||{}),product:(target||{}).name||(memory.order||{}).product||memory.product||"",delivery:"للمنزل"};
+       if(c)order.color=c;
+       await saveMemory(bot,ev.sender.id,{...memory,product:order.product,topic:"order",stage:"address",order},blobToken);
+       await send(bot,ev.sender.id,{text:(qatari?"تمام، ":"تمام، ")+(order.product?order.product:"الطلب")+(order.color?" باللون "+order.color:"")+(qatari?" ويوصلك للمنزل. وش عنوانك؟":" ويصلك إلى المنزل. ما هو عنوانك؟")});
+       continue;
+     }
+     // bare affirmation: اوكي / تمام / نعم -> continue from context, never greeting
+     if(/^(اوكي|أوكي|تمام|نعم|ايه|إيه|ماشي|زين|حاضر|اوك)[.!؟\s]*$/.test(text)){
+       const o=memory.order||{};
+       if(o.product&&!o.address){
+         await saveMemory(bot,ev.sender.id,{...memory,stage:"address"},blobToken);
+         await send(bot,ev.sender.id,{text:qatari?"تمام. وش عنوانك عشان يوصل لك الطلب؟":"تمام. ما هو عنوانك ليصلك الطلب؟"});
+       }else if(o.product&&!o.phone){
+         await saveMemory(bot,ev.sender.id,{...memory,stage:"phone"},blobToken);
+         await send(bot,ev.sender.id,{text:qatari?"وش رقم جوالك عشان يتواصل معك البائع؟":"ما هو رقم هاتفك ليتواصل معك البائع؟"});
+       }else if(memory.product){
+         await send(bot,ev.sender.id,{text:qatari?("تبي تطلب "+memory.product+"؟"):("هل تريد طلب "+memory.product+"؟")});
+       }else{
+         await send(bot,ev.sender.id,{text:qatari?"وش تبي؟":"ماذا تريد؟"});
+       }
+       continue;
+     }
+     // color mentioned alone: question vs order, verified against CURRENT product only
+     const colorHits=[...new Set(COLORS.filter(c=>text.includes(c)).map(c=>norm(c)))];
+     if(colorHits.length&&!/لون|ألوان|الوان/.test(text)){
+       const target=hit||products.find(x=>x.name===memory.product)||(products.length===1?products[0]:null);
+       const availOf=c=>target&&norm(target.colors).split(/[,،\/]/).map(s=>s.trim()).some(s=>s===c||s.includes(c));
+       const label=c=>c.replace(/^ا/,"أ");
+       if(!target){
+         await send(bot,ev.sender.id,{text:(qatari?"أي منتج تبيه؟":"أي منتج تريد؟")+(products.length?"\n"+products.map(p=>p.name).join("\n"):"")});
+         continue;
+       }
+       const isQuestion=/ماذا عن|هل|متوفر|عنكم|عندكم|فيه|أو|او |\؟|\?/.test(text);
+       const wantsOrder=(colorHits.length===1&&text.split(/\s+/).length<=2)||/(أريد|اريد|اخذ|آخذ|اوكي|أوكي|تمام|جيد|حلو|ممتاز|(^|\s)(ابي|أبي|ابغي|أبغي)(?![\u0600-\u06FF]))/.test(text)&&!isQuestion;
+       if(wantsOrder&&colorHits.length===1){
+         const c=colorHits[0];
+         if(!availOf(c)){
+           await send(bot,ev.sender.id,{text:qatari?("لا، "+label(c)+" مو متوفر في "+target.name+". المتوفر: "+(target.colors||"—")+". وش تختار؟"):("لا، "+label(c)+" غير متوفر في "+target.name+". الألوان المتوفرة: "+(target.colors||"—")+". أي لون تختار؟")});
+           await saveMemory(bot,ev.sender.id,{product:target.name,topic:"colors"},blobToken);
+           continue;
+         }
+         const order={product:target.name,color:label(c),price:target.price||""};
+         await saveMemory(bot,ev.sender.id,{product:target.name,topic:"order",stage:"payment",order},blobToken);
+         await send(bot,ev.sender.id,{text:qatari?("ممتاز، اخترت: "+target.name+" باللون "+label(c)+". كيف تبي تدفع، عند الاستلام ولا تحويل بنكي؟" ):("ممتاز، اخترت: "+target.name+" باللون "+label(c)+". كيف تريد الدفع، عند الاستلام أم عن طريق تحويل بنكي؟")});
+         continue;
+       }
+       const yes=colorHits.filter(c=>availOf(c)).map(label),no=colorHits.filter(c=>!availOf(c)).map(label);
+       let msg="";
+       if(yes.length)msg+=(qatari?"إيه، ":"نعم، ")+yes.join(qatari?" و":" و")+" متوفر. ";
+       if(no.length)msg+=(qatari?"لا، ":"لا، ")+no.join(" و")+(qatari?" مو متوفر":" غير متوفر")+(target.colors?(". "+(qatari?"المتوفر في ":"الألوان المتوفرة في ")+target.name+": "+target.colors):"")+".";
+       await send(bot,ev.sender.id,{text:msg.trim()});
+       await saveMemory(bot,ev.sender.id,{...memory,product:target.name,topic:"colors"},blobToken);
+       continue;
+     }
+     // size number alone e.g. عندكم 42؟
+     const sizeHit=text.match(/\b(3[5-9]|4[0-9]|5[0-2])\b/);
+     if(sizeHit&&/عندكم|عنكم|متوفر|مقاس|فيه/.test(text)){
+       const target=hit||products.find(x=>x.name===memory.product)||(products.length===1?products[0]:null);
+       if(target){
+         const available=String(target.sizes||"").includes(sizeHit[1]);
+         await send(bot,ev.sender.id,{text:available?(qatari?("إيه، مقاس "+sizeHit[1]+" متوفر."):("نعم، مقاس "+sizeHit[1]+" متوفر.")):(qatari?("لا، مقاس "+sizeHit[1]+" مو متوفر."):("لا، مقاس "+sizeHit[1]+" غير متوفر."))});
+         continue;
+       }
+     }
+     const wantsColors=/لون|ألوان|الوان|وش الألوان|فيه ألوان|لون ثاني|color/.test(text);
+     const wantsSizes=/مقاس|مقاسات|وش المقاسات|مقاس كبير|مقاسي|size/.test(text);
+     if(wantsColors||wantsSizes){
+       const target=hit||products.find(x=>x.name===memory.product)||(products.length===1?products[0]:null);
+       const kind=wantsColors?"الألوان":"المقاسات";
+       if(!target){
+         await send(bot,ev.sender.id,{text:kind+" أي منتج تريد؟"+(products.length?"\n"+products.map(p=>p.name).join("\n"):"")});
+         await saveMemory(bot,ev.sender.id,{...memory,topic:wantsColors?"colors":"sizes"},blobToken);
+         continue;
+       }
+       const val=wantsColors?target.colors:target.sizes;
+       await send(bot,ev.sender.id,{text:val?(kind+" المتوفرة ل"+target.name+": "+val):(faq.products||("لا توجد معلومات عن "+kind+" المتوفرة ل"+target.name+" حالياً."))});
+       await saveMemory(bot,ev.sender.id,{...memory,product:target.name,topic:wantsColors?"colors":"sizes"},blobToken);
+       continue;
+     }
+     const wantsProducts=/متوفر|المنتجات|شو فيه|منتوج|منتج|شنو عندكم|وش عندكم|شو عندكم|شو عنكم|شنو عنكم|شو عدكم|عندكم|عنكم|ابي اشوف|أبي أشوف|وريني|اللي عندك|products/.test(text);
+     const wantsPrice=/كم السعر|كم الثمن|بكم|بجم|شكثر سعره|شكثر|كم يكلف|السعر لو سمحت|سعر|ثمن|price/.test(text);
+     if((hit||wantsProducts||(wantsPrice&&products.length))&&!/توصيل|توصلون|دفع|أدفع|ادفع|سداد|تحويل|ضمان|إرجاع|ارجاع|استبدال|واتساب/.test(text)){
+       let list=hit?[hit]:products;
+       if(/من غير|غير ال|بدون|عدا|سوى/.test(text)&&products.length>1){const ex=products.filter(p=>text.includes(p.name)||p.name.split(/\s+/).some(w=>w.length>3&&text.includes(w)));if(ex.length&&ex.length<products.length)list=products.filter(p=>!ex.includes(p));}
+       if(!list.length){await send(bot,ev.sender.id,{text:faq.prices||bot.autoReply||bot.welcome||"مرحباً بك."});continue}
+       await send(bot,ev.sender.id,{text:list.map(p=>p.name+(p.price?" — "+p.price+" ر.ق":"")).join("\n")});
+       for(const p of list.slice(0,5))if(p.photo&&String(p.photo).startsWith("http"))await send(bot,ev.sender.id,{attachment:{type:"image",payload:{url:p.photo}}});
+       await saveMemory(bot,ev.sender.id,{...memory,product:(memory.order||{}).product||list[0].name,topic:"products"},blobToken);
+       continue;
+     }
+     const rules=[
+       ["offers",/عرض|عروض|تخفيض|خصم|فيه عرض|فيه خصم|كم الخصم|العرض لمتى|offer|discount/,faq.offers],
+       ["services",/خدمة|خدمات|service/,faq.services],
+       ["colors",/لون|ألوان|الوان|وش الألوان|فيه ألوان|لون ثاني|مقاس|مقاسات|وش المقاسات|مقاس كبير|مقاسي|color|size/,faq.products],
+       ["availability",/توفر|مخزون|موجود|باقي عندكم|خلص|متى يتوفر|هل هو متوفر|availability|stock/,faq.availability],
+       ["ordering",/أريد أن أشتري|اريد ان اشتري|ابي اطلب|أبي أطلب|ابي اشتري|كيف اطلب|ابي واحد|احجز لي|طلب|أطلب|اطلب|order/,faq.ordering],
+       ["delivery",/توصيل|توصلون|كم التوصيل|بجم التوصيل|متى يوصل|شحن|delivery|shipping/,faq.delivery],
+       ["tracking",/تتبع|أين طلبي|وصل الطلب|tracking/,faq.tracking],
+       ["payment",/دفع|أدفع|ادفع|كيف ادفع|تقبلون بطاقة|عندكم كاش|فيه كاش|عند الاستلام|تحويل|سداد|بطاقة|payment|pay/,faq.payment],
+       ["returns",/إرجاع|ارجاع|استبدال|استرجاع|اقدر ارجع|فيه استبدال|ما ناسبني|return|exchange/,faq.returns],
+       ["warranty",/ضمان|warranty/,faq.warranty],
+       ["location",/عنوان|موقع|وين مكانكم|وين المحل|أين موقعكم|أوقات العمل|ساعات العمل|متى تفتح|متى تسكر|location|hours/,faq.location],
+       ["contact",/تواصل|اتصال|رقم الهاتف|وش رقمكم|رقمكم|واتساب|ابي اكلمكم|contact|phone/,faq.contact],
+       ["special",/جملة|هدية|هدايا|طلب خاص|special|gift/,faq.special],
+       ["quality",/جودة|مواد|خامة|وش نوعه|اصلي|أصلي|جودته|quality|material/,faq.quality],
+       ["loyalty",/نقاط|ولاء|loyalty|points/,faq.loyalty],
+       ["prices",/أسعار|price/,faq.prices]
+     ];
+     let answer="",topic="";
+     for(const [name,re,val] of rules){if(re.test(text)){topic=name;if(val)answer=val;break}}
+     if(!answer&&bot.botAnswers){
+       const words=text.replace(/[؟?.,!،]/g," ").split(/\s+/).filter(x=>x.length>2);
+       let best="",bestScore=0;
+       for(const line of String(bot.botAnswers).split(/\n+/)){
+         const clean=line.trim(); if(!clean)continue;
+         const score=words.filter(x=>clean.includes(x)).length;
+         if(score>bestScore){bestScore=score;best=clean}
+       }
+       if(best&&bestScore>0)answer=best.includes(":")?best.split(":").slice(1).join(":").trim()||best:best;
+     }
+     if(topic==="ordering"&&products.length)answer=(qatari?"وش تبي تطلب؟ المتوفر:\n":"ماذا تريد أن تطلب؟ المتوفر:\n")+products.map(p=>p.name+(p.price?" — "+p.price+" ر.ق":"")).join("\n");
+     if(!answer)answer=(qatari?"آسف، ما فهمت عليك. المتوفر عندنا:\n":"آسف، لم أفهم عليك. المتوفر لدينا:\n")+products.map(p=>p.name+(p.price?" — "+p.price+" ر.ق":"")).join("\n");
+     await send(bot,ev.sender.id,{text:answer||bot.autoReply||bot.welcome||"مرحباً بك، كيف يمكنني مساعدتك؟"});
+     if(topic)await saveMemory(bot,ev.sender.id,{...memory,topic},blobToken);
+   }
+   for(const ch of entry.changes||[]){
+     if(ch.field!=="comments"||!ch.value)continue;
+     const text=String(ch.value.text||"");
+     const words=bot.blockedWords||[];
+     const cs=bot.commentSettings||{};
+     const bad=(cs.links&&/(https?:\/\/|www\.|\.com|\.net|\.io)/i.test(text))
+       ||(cs.ads&&/(اشترك|تابعني|follow me|اربح|جائزة|مسابقة|رابط في البايو|link in bio|خصم خاص عندي)/i.test(text))
+       ||(cs.insults&&/(غبي|حقير|تافه|فاشل|كذاب|نصاب|حرامي|زبالة)/.test(text))
+       ||(cs.spam&&/(سيئ|رديء|خايب|ما يستاهل|لا تشتري|احذروا|تجربة سيئة)/.test(text));
+     let hideResult="not-tried";
+     if((bad||words.some(w=>w&&text.includes(w)))&&ch.value.id){
+       const hr=await fetch("https://graph.facebook.com/v21.0/"+ch.value.id+"?hide=true&access_token="+encodeURIComponent(bot.token),{method:"POST"});
+       hideResult=hr.status+" "+(await hr.text()).slice(0,200);
+     }
+     try{const u=process.env.SUPABASE_URL,k=process.env.SUPABASE_SECRET_KEY;
+       await fetch(u+"/rest/v1/jbr_bots?on_conflict=ig_id",{method:"POST",headers:{apikey:k,authorization:"Bearer "+k,"content-type":"application/json",prefer:"resolution=merge-duplicates"},body:JSON.stringify({ig_id:"__debug",data:{text,id:ch.value.id||"",bad:!!bad,words,cs,hideResult,at:new Date().toISOString()}})});
+     }catch(e){}
+   }
+  }
+ }catch(e){}
+ return res.status(200).json({ok:true});
+}
