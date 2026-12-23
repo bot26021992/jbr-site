@@ -1,0 +1,49 @@
+export default async function handler(req,res){
+ if(req.method!=="POST")return res.status(405).json({error:"method"});
+ const url=process.env.SUPABASE_URL,key=process.env.SUPABASE_SECRET_KEY;
+ if(!url||!key)return res.status(500).json({error:"Storage is not enabled yet."});
+ const cookie=req.headers.cookie||"";
+ const get=n=>{const m=cookie.match(new RegExp(n+"=([^;]+)"));return m?decodeURIComponent(m[1]):""};
+ let token=get("jbr_ig_token"),igId=get("jbr_ig_id")||"default";
+ const H={apikey:key,authorization:"Bearer "+key,"content-type":"application/json"};
+ if(igId==="default"){try{const r0=await fetch(url+"/rest/v1/jbr_bots?select=ig_id,token:data->>token",{headers:H});const rows=await r0.json().catch(()=>[]);const bots=rows.filter(x=>x.token&&!String(x.ig_id).startsWith("mem:")&&x.ig_id!=="__debug");if(bots.length===1)igId=bots[0].ig_id}catch(e){}}
+ let old={};
+ try{const r=await fetch(url+"/rest/v1/jbr_bots?select=data&ig_id=eq."+encodeURIComponent(igId),{headers:H});const j=await r.json().catch(()=>[]);if(j[0])old=j[0].data||{}}catch(e){}
+ if(!token&&old.token)token=old.token;
+ const data=req.body||{};
+ if(data.op==="inbox_list"){return res.status(200).json({messages:Array.isArray(old.inbox)?old.inbox:[]})}
+ if(data.op==="inbox_reply"){
+   const inbox=Array.isArray(old.inbox)?old.inbox:[];const m=inbox.find(x=>String(x.id)===String(data.id));
+   if(!m)return res.status(404).json({error:"not found"});
+   const tok=token||old.token;
+   if(tok&&igId!=="default")await fetch("https://graph.facebook.com/v21.0/"+igId+"/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({recipient:{id:m.sender},message:{text:String(data.reply||"")},access_token:tok})});
+   m.reply=String(data.reply||"");m.status="replied";old.inbox=inbox;
+   await fetch(url+"/rest/v1/jbr_bots?on_conflict=ig_id",{method:"POST",headers:{...H,prefer:"resolution=merge-duplicates"},body:JSON.stringify([{ig_id:igId,data:old}])});
+   return res.status(200).json({ok:true});
+ }
+ if(data.op==="posts_list"||data.op==="post_delete"){
+   const slim=a=>(Array.isArray(a)?a:[]).map(x=>({id:x.id,caption:x.caption||"",imageUrl:x.imageUrl||"",when:x.when||"",error:x.error||""}));
+   if(data.op==="posts_list"){const pub=Array.isArray(old.publishedPosts)?old.publishedPosts:[];
+     if(pub.some(x=>x.imageData)){old.publishedPosts=pub.map(x=>({...x,imageData:""}));
+      fetch(url+"/rest/v1/jbr_bots?on_conflict=ig_id",{method:"POST",headers:{...H,prefer:"resolution=merge-duplicates"},body:JSON.stringify([{ig_id:igId,data:old}])});}
+     return res.status(200).json({scheduled:slim(old.scheduledPosts),published:slim(old.publishedPosts)})}
+   old.scheduledPosts=(Array.isArray(old.scheduledPosts)?old.scheduledPosts:[]).filter(x=>String(x.id)!==String(data.id));
+   old.publishedPosts=(Array.isArray(old.publishedPosts)?old.publishedPosts:[]).filter(x=>String(x.id)!==String(data.id));
+   await fetch(url+"/rest/v1/jbr_bots?on_conflict=ig_id",{method:"POST",headers:{...H,prefer:"resolution=merge-duplicates"},body:JSON.stringify([{ig_id:igId,data:old}])});
+   return res.status(200).json({ok:true});
+ }
+ if(data.op==="disconnect"){
+   if(igId!=="default"){old.token="";old.connected=false;
+     await fetch(url+"/rest/v1/jbr_bots?on_conflict=ig_id",{method:"POST",headers:{...H,prefer:"resolution=merge-duplicates"},body:JSON.stringify([{ig_id:igId,data:old}])});}
+   res.setHeader("Set-Cookie",["jbr_ig_token=; Path=/; Max-Age=0; SameSite=Lax","jbr_ig_id=; Path=/; Max-Age=0; SameSite=Lax"]);
+   return res.status(200).json({ok:true});
+ }
+ const removeWord=data.removeBlockedWord;delete data.removeBlockedWord;
+ const strip=d=>removeWord?{...d,blockedWords:(d.blockedWords||[]).filter(w=>w!==removeWord)}:d;
+ const merged=strip({...old,...data,igId,token:old.token||token||"",connected:old.connected,scheduledPosts:old.scheduledPosts||data.scheduledPosts,publishedPosts:old.publishedPosts||data.publishedPosts});
+ if(merged.faq){delete merged.faq.products;delete merged.faq.prices}
+ const payload=[{ig_id:igId,data:merged}];
+ const r=await fetch(url+"/rest/v1/jbr_bots?on_conflict=ig_id",{method:"POST",headers:{...H,prefer:"resolution=merge-duplicates"},body:JSON.stringify(payload)});
+ if(!r.ok)return res.status(500).json({error:"Could not save: "+r.status+" "+(await r.text()).slice(0,180)});
+ return res.status(200).json({ok:true});
+}
